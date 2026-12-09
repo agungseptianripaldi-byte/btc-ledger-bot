@@ -86,6 +86,14 @@ class Bot:
             # recent volatility (mean abs 15m return, last 32)
             rets = [abs(h[i]/h[i-1]-1.0) for i in range(max(1,len(h)-32), len(h))]
             vol = sum(rets)/len(rets) if rets else 0.0
+            # RSI(14): avoid chasing an already overbought move, where a
+            # mean-reversion pullback would eat the drawdown-penalised score.
+            gains = losses = 0.0
+            for i in range(len(h) - 14, len(h)):
+                d = h[i] / h[i-1] - 1.0
+                if d > 0: gains += d
+                else: losses -= d
+            rsi = 100.0 if losses == 0 else 100.0 - 100.0 / (1.0 + gains / losses)
 
             if holding:
                 entry = self.entry.get(asset, close_p)
@@ -101,8 +109,10 @@ class Bot:
             exposure = 1.0 - self.btc / max(self.equity(), 1)
             if (self.cooldown[asset] == 0 and fast > slow * 1.002
                     and close_p > slow and mom > 0.012 and vol < 0.012
-                    and exposure < 0.65 and n < 260):
-                pct = 40 if mom > 0.03 else 30
+                    and rsi < 72 and exposure < 0.65 and n < 260):
+                # Size down when volatility is elevated: same trend signal,
+                # smaller position, less drawdown risk per trade.
+                pct = 40 if mom > 0.03 and vol < 0.006 else 30 if vol < 0.009 else 20
                 spend = self.equity() * pct // 100
                 pending_spend = sum(b for (_, act, _, b) in self.pending if act == "buy")
                 if 0 < spend <= self.btc - pending_spend:
